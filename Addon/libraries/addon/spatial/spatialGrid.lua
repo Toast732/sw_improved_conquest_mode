@@ -35,7 +35,7 @@ SpatialGrid = {}
 
 ]]
 
----@alias spatialObjectID number A unique identifier for an object in the spatial grid. (For example a vehicle ID)
+---@alias spatialObjectID any A unique identifier for an object in the spatial grid. (For example a vehicle ID)
 
 ---@alias cellKey any
 ---@alias cellContents table<spatialObjectID, {obj: spatialObjectID, x: number, z: number}>
