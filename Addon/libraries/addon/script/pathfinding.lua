@@ -542,6 +542,11 @@ Command.registerCommand(
 	{""}
 )
 
+--[[
+	These commands have been broken due to addonCommunication.lua breaking. A new system for getting it to run every tick until complete needs to be implemented,
+	so it has been temporarily removed from the addon
+--]]
+--[[
 Command.registerCommand(
 	"show_dead_ends",
 	function(full_message, peer_id, arg)
@@ -787,4 +792,4 @@ Command.registerCommand(
 	"Clears dead end markers.",
 	{""}
 )
-
+--]]

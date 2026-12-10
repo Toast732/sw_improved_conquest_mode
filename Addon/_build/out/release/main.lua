@@ -144,6 +144,9 @@ is_dlc_weapons = false
 g_debug_speed_multiplier = 1
 g_air_vehicles_kamikaze = false
 
+try_addon_setup = false
+try_addon_setup_world_create = false
+
 debug_mode_blinker = false -- blinks between showing the vehicle type icon and the vehicle command icon on the map
 
 -- please note: this is not machine learning, this works by making a
@@ -1672,6 +1675,7 @@ replies_awaiting = {}
 ---@param execute_function fun(self: ReplyAwaiting) the function to execute when the message is received
 ---@param count integer? the number of times the function can be executed, -1 for infinite (default 1)
 ---@param timeout number? the time in seconds before the function expires, -1 for infinite (default -1)
+---@deprecated
 function AddonCommunication.executeOnReply(short_addon_name, message, port, execute_function, count, timeout)
 	short_addon_name = short_addon_name or SHORT_ADDON_NAME-- default to this addon's short name
 	if not message then
@@ -8859,6 +8863,11 @@ Command.registerCommand(
 	{""}
 )
 
+--[[
+	These commands have been broken due to addonCommunication.lua breaking. A new system for getting it to run every tick until complete needs to be implemented,
+	so it has been temporarily removed from the addon
+--]]
+--[[
 Command.registerCommand(
 	"show_dead_ends",
 	function(full_message, peer_id, arg)
@@ -9104,8 +9113,7 @@ Command.registerCommand(
 	"Clears dead end markers.",
 	{""}
 )
-
-
+--]]
  -- functions for pathfinding -- functions relating to Players
 --[[
 	
@@ -15259,7 +15267,8 @@ function onCreate(is_world_create)
 			PAUSE_WHEN_NONE_ONLINE = PAUSE_WHEN_NONE_ONLINE,
 		}
 
-		g_savedata.debug.traceback.default = not g_savedata.settings.PERFORMANCE_MODE
+		-- Tracebacks temporarily disabled as they are broken
+		g_savedata.debug.traceback.default = false --not g_savedata.settings.PERFORMANCE_MODE
 	end
 
 	-- checks for AI Paths addon
@@ -15267,6 +15276,9 @@ function onCreate(is_world_create)
 
 	c.overrides() -- override some functions
 
+	try_addon_setup = true
+	try_addon_setup_world_create = is_world_create
+	--[[
 	ac.executeOnReply( -- setup world after 1 tick, to prevent issues with the addon indexes getting mixed up
 		SHORT_ADDON_NAME, -- addon we're expecting the reply from
 		"onCreate()", -- the message content
@@ -15279,6 +15291,7 @@ function onCreate(is_world_create)
 	)
 
 	ac.sendCommunication("onCreate()", 0)
+	--]]
 
 	if is_world_create then
 		d.print("Setting up ICM for the first time, this may take a few seconds.", false, 0)
@@ -19942,6 +19955,13 @@ function onTick(game_ticks)
 	eq.tick()
 
 	if not is_dlc_weapons or not g_savedata.info.setup then
+		-- Check if onCreate has set the try_addon_setup variable to true
+		if try_addon_setup then
+			d.print("Starting addon setup - is_world_create: "..tostring(try_addon_setup_world_create), true, 0)
+			setupMain(try_addon_setup_world_create)
+			try_addon_setup = false
+			try_addon_setup_world_create = false
+		end
 		return
 	end
 

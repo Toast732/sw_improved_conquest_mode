@@ -143,6 +143,9 @@ is_dlc_weapons = false
 g_debug_speed_multiplier = 1
 g_air_vehicles_kamikaze = false
 
+try_addon_setup = false
+try_addon_setup_world_create = false
+
 debug_mode_blinker = false -- blinks between showing the vehicle type icon and the vehicle command icon on the map
 
 -- please note: this is not machine learning, this works by making a
@@ -640,7 +643,8 @@ function onCreate(is_world_create)
 			PAUSE_WHEN_NONE_ONLINE = PAUSE_WHEN_NONE_ONLINE,
 		}
 
-		g_savedata.debug.traceback.default = not g_savedata.settings.PERFORMANCE_MODE
+		-- Tracebacks temporarily disabled as they are broken
+		g_savedata.debug.traceback.default = false --not g_savedata.settings.PERFORMANCE_MODE
 	end
 
 	-- checks for AI Paths addon
@@ -648,6 +652,9 @@ function onCreate(is_world_create)
 
 	c.overrides() -- override some functions
 
+	try_addon_setup = true
+	try_addon_setup_world_create = is_world_create
+	--[[
 	ac.executeOnReply( -- setup world after 1 tick, to prevent issues with the addon indexes getting mixed up
 		SHORT_ADDON_NAME, -- addon we're expecting the reply from
 		"onCreate()", -- the message content
@@ -660,6 +667,7 @@ function onCreate(is_world_create)
 	)
 
 	ac.sendCommunication("onCreate()", 0)
+	--]]
 
 	if is_world_create then
 		d.print("Setting up ICM for the first time, this may take a few seconds.", false, 0)
@@ -5323,6 +5331,13 @@ function onTick(game_ticks)
 	eq.tick()
 
 	if not is_dlc_weapons or not g_savedata.info.setup then
+		-- Check if onCreate has set the try_addon_setup variable to true
+		if try_addon_setup then
+			d.print("Starting addon setup - is_world_create: "..tostring(try_addon_setup_world_create), true, 0)
+			setupMain(try_addon_setup_world_create)
+			try_addon_setup = false
+			try_addon_setup_world_create = false
+		end
 		return
 	end
 
