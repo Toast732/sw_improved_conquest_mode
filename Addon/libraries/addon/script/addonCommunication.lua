@@ -56,6 +56,7 @@ replies_awaiting = {}
 ---@param execute_function fun(self: ReplyAwaiting) the function to execute when the message is received
 ---@param count integer? the number of times the function can be executed, -1 for infinite (default 1)
 ---@param timeout number? the time in seconds before the function expires, -1 for infinite (default -1)
+---@deprecated
 function AddonCommunication.executeOnReply(short_addon_name, message, port, execute_function, count, timeout)
 	short_addon_name = short_addon_name or SHORT_ADDON_NAME-- default to this addon's short name
 	if not message then
