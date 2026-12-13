@@ -33526,12 +33526,12 @@
 						<graph_links/>
 					</c>
 					<c component_type="5" id="2850" vehicle_parent_id="2843" name="id_2850" dynamic_object_type="2" character_outfit_category="11" character_type="1" vehicle_file_store="1" is_fire_lit="false" is_explosion="true" explosion_magnitude="2">
-						<spawn_transform 30="0.097769" 31="-0.475028" 32="-2.615868"/>
+						<spawn_transform 30="0.097769" 31="-0.475028" 32="-1.09512"/>
 						<spawn_bounds>
 							<min x="-1" y="-1" z="-1"/>
 							<max x="1" y="1" z="1"/>
 						</spawn_bounds>
-						<vehicle_parent_transform 30="0.111174" 31="-5.078757" 32="-2.667238"/>
+						<vehicle_parent_transform 30="0.111174" 31="-5.078757" 32="-1.14649"/>
 						<graph_links/>
 					</c>
 				</components>
@@ -48169,7 +48169,7 @@
 						</spawn_bounds>
 						<graph_links/>
 					</c>
-					<c component_type="10" id="10014" cargo_zone_import_cargo_type="turret,turret_type=Bunker" dynamic_object_type="2" character_outfit_category="11" character_type="1" vehicle_file_store="1">
+					<c component_type="10" id="10014" cargo_zone_import_cargo_type="turret,turret_type=bunker" dynamic_object_type="2" character_outfit_category="11" character_type="1" vehicle_file_store="1">
 						<spawn_transform 30="62.464359" 31="16.395784" 32="-57.084858"/>
 						<spawn_bounds>
 							<min x="-5" y="-5" z="-5"/>
