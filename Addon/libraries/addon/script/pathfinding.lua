@@ -14,6 +14,7 @@ require("libraries.addon.script.matrix")
 require("libraries.addon.script.map")
 require("libraries.addon.vehicles.ai")
 require("libraries.addon.commands.command.command")
+require("libraries.addon.spatial.spatialGrid")
 
 
 require("libraries.icm.spawnModifiers")
@@ -541,6 +542,11 @@ Command.registerCommand(
 	{""}
 )
 
+--[[
+	These commands have been broken due to addonCommunication.lua breaking. A new system for getting it to run every tick until complete needs to be implemented,
+	so it has been temporarily removed from the addon
+--]]
+--[[
 Command.registerCommand(
 	"show_dead_ends",
 	function(full_message, peer_id, arg)
@@ -550,10 +556,16 @@ Command.registerCommand(
 			g_savedata.graph_nodes.init = true
 		end
 
+		-- Find arguments
 		local draw_lines = false
+		local search_radius = 800
 		if arg[1] and string.lower(arg[1]) == "true" then
 			draw_lines = true
 		end
+		if arg[2] and tonumber(arg[2]) ~= nil then
+			search_radius = tonumber(arg[2]) or 400
+		end
+		
 
 		d.print("Starting dead end search... This may take a while.", false, 0, peer_id)
 
@@ -566,101 +578,139 @@ Command.registerCommand(
 		local task_data = {
 			peer_id = peer_id,
 			nodes_list = {},
-			spatial_grid = {},
-			grid_cell_size = 400, --Significantly affects the speed, but lower values might fail to detect some long-distance connections
+			spatial_grid = SpatialGrid.new(200),
+			search_radius = search_radius, --Significantly affects the speed, but lower values might fail to detect some long-distance connections
 			current_index = 1,
 			dead_ends = {},
+			avoid_string = Pathfinding.getExclusionTags(),
 			ui_id = g_savedata.routing.dead_ends_ui_id,
 			processed_count = 0,
 			start_time = s.getTimeMillisec(),
 			draw_lines = draw_lines,
-			ignore_NSO = true,
+			debug_only_within_distance =  nil, ---@type number? For debugging, will only process nodes this close to the player
+			debug_show_neighbor_count = false, ---@type boolean For debugging, will show the number of neighbors found for each node on the map
+			debug_print_pathfinding = false, ---@type boolean For debugging, will print the pathfinding results for each node to the console
+			neighbor_counts = {}, -- Used for show_neighbor_count debug option
 		}
 
+		local player_matrix, success = s.getPlayerPos(peer_id)
+		if not success then
+			task_data.debug_only_within_distance = nil
+			task_data.debug_show_neighbor_count = false
+			player_matrix = m.translation(0, 0, 0)
+			d.print("Failed to get player position. Debugs disabled", false, 0, peer_id)
+		end
+
+		-- Get player position
+		local player_x, player_y, player_z = matrix.position(player_matrix)
+
+		-- Choose what NSO node value to ban
+		local banned_NSO_value = nil
+		if g_savedata.info.mods.NSO then
+			banned_NSO_value = 2 -- 2=not_NSO
+		else
+			banned_NSO_value = 1 -- 1=NSO
+		end
+		
 		-- Build node list and spatial grid
 		for x_str, z_table in pairs(g_savedata.graph_nodes.nodes) do
 			for z_str, node_data in pairs(z_table) do
 				local x = tonumber(x_str)
 				local z = tonumber(z_str)
 				if x and z and node_data.type == "land_path" then
-					if not task_data.ignore_NSO or node_data.NSO ~= 1 then
-						local node = {
-							x = x,
-							y = node_data.y,
-							z = z,
-							type = node_data.type
-						}
-						table.insert(task_data.nodes_list, node)
-						
-						-- Add to grid
-						local gx = math.floor(x / task_data.grid_cell_size)
-						local gz = math.floor(z / task_data.grid_cell_size)
-						task_data.spatial_grid[gx] = task_data.spatial_grid[gx] or {}
-						task_data.spatial_grid[gx][gz] = task_data.spatial_grid[gx][gz] or {}
-						table.insert(task_data.spatial_grid[gx][gz], node)
+					-- Ignore nodes that are for NSO or not for NSO depending on if NSO is enabled
+					if node_data.NSO ~= banned_NSO_value then
+						-- Only process nodes which are close enough to the player if debug_only_within_distance is set
+						local inRange = true
+						if task_data.debug_only_within_distance then
+							local dist_sq = (x - player_x)^2 + (z - player_z)^2
+							inRange = dist_sq <= task_data.debug_only_within_distance^2
+						end
+						if inRange then
+							-- Process the node
+							local node = {
+								x = x,
+								y = node_data.y,
+								z = z,
+								type = node_data.type
+							}
+							table.insert(task_data.nodes_list, node)
+							
+							task_data.spatial_grid:add(node, node.x, node.z)
+						end
 					end
 				end
 			end
 		end
+		task_data.spatial_grid:freeze()
 
 		d.print(("Found %d nodes. Processing..."):format(#task_data.nodes_list), false, 0, peer_id)
 
+		-- Start the process loop
 		eq.queue(
 			function() return true end, -- Always execute
 			function(self)
 				local data = self:getVar(1)
 				local max_time_ms = 20 -- Max ms per tick to avoid freezing the game
 				local tick_start = s.getTimeMillisec()
-				local avoidString = ""
-				if data.ignore_NSO then
-					avoidString = "NSO"
-				else
-
-				end
+				local avoidString = data.avoid_string
 
 				while data.current_index <= #data.nodes_list do
+					-- Stop and continue next tick once the max tick time is exceeded
 					if s.getTimeMillisec() - tick_start > max_time_ms then
 						break
 					end
 
 					local node = data.nodes_list[data.current_index]
 					local neighbors = {}
+					local neighbor_count = 0
 					
-					-- Find candidates in nearby grid cells
-					local gx = math.floor(node.x / data.grid_cell_size)
-					local gz = math.floor(node.z / data.grid_cell_size)
+					-- Cached values (Don't recalculate for every loop iteration)
+					local node_key = (path_res):format(node.x) .. "," .. (path_res):format(node.z)
+					local node_matrix = m.translation(node.x, node.y, node.z)
 					
-					for ox = -1, 1 do
-						for oz = -1, 1 do
-							if data.spatial_grid[gx + ox] and data.spatial_grid[gx + ox][gz + oz] then
-								for _, target in pairs(data.spatial_grid[gx + ox][gz + oz]) do
-									-- Check if same type and not same node
-									if target ~= node and target.type == node.type then
-										-- Distance check (optional optimization before pathfinding)
-										local dist_sq = (node.x - target.x)^2 + (node.z - target.z)^2
-										if dist_sq <= data.grid_cell_size^2 then
-											-- Pathfind
-											local path = s.pathfind(
-												m.translation(node.x, node.y, node.z),
-												m.translation(target.x, target.y, target.z),
-												node.type,
-												avoidString
-											)
-											
-											if path and #path >= 2 then
-												-- The neighbor is the second node in the path
-												local neighbor_node = path[2]
-												-- Create a unique key for the neighbor
-												local key = (path_res):format(neighbor_node.x) .. "," .. (path_res):format(neighbor_node.z)
-												
-												if not neighbors[key] then
-													neighbors[key] = true
-													if data.draw_lines then
-														s.addMapLine(data.peer_id, data.ui_id, m.translation(node.x, node.y, node.z), m.translation(neighbor_node.x, neighbor_node.y, neighbor_node.z), 0.5, 130, 0, 80, 100)
-													end
-												end
-											end
-										end
+					local nearby_nodes = data.spatial_grid:query(node.x, node.z, data.search_radius)
+					for _, target in pairs(nearby_nodes) do
+						-- Check if same type and not same node
+						if target ~= node and target.type == node.type then
+							-- Pathfind
+							local path = s.pathfind(
+								node_matrix,
+								m.translation(target.x, target.y, target.z),
+								node.type,
+								avoidString
+							)
+							
+							if path and #path >= 2 then
+								-- The neighbor is the second node in the path
+								local neighbor_node = path[2]
+								-- Create a unique key for the neighbor
+								local key = (path_res):format(neighbor_node.x) .. "," .. (path_res):format(neighbor_node.z)
+								
+								-- For some reason near the NSO merge nodes instead of ignoring the NSO node it will return itself when it wants to use it
+								-- This detects that so it can be ignored
+								local is_same_point = node_key == key
+
+								if data.debug_print_pathfinding then
+									d.print(("Pathfind result -\n Waypoint 1: (%.1f, %.1f, %.1f)\n Waypoint 2: (%.1f, %.1f, %.1f)\n Path length: %d"):format(
+										node.x or -1, node.y or -1, node.z or -1,
+										neighbor_node.x or -1, neighbor_node.y or -1, neighbor_node.z or -1,
+										path and #path or 0
+									), false, 0, data.peer_id)
+								end
+
+								if not neighbors[key] and not is_same_point then
+									neighbors[key] = true
+									neighbor_count = neighbor_count + 1
+									if data.draw_lines then
+										s.addMapLine(data.peer_id, data.ui_id, node_matrix, m.translation(neighbor_node.x, neighbor_node.y, neighbor_node.z), 0.5, 130, 0, 80, 100)
+									end
+									if not data.draw_lines and neighbor_count >= 2 then
+										-- If not drawing lines, we can stop after finding 2 neighbors
+										break
+									elseif neighbor_count > 30 then
+										-- Too many neighbors, exit to prevent fps issues
+										break
 									end
 								end
 							end
@@ -675,6 +725,10 @@ Command.registerCommand(
 						table.insert(data.dead_ends, node)
 					end
 
+					if data.debug_show_neighbor_count then
+						data.neighbor_counts[node] = neighbor_count
+					end
+
 					data.current_index = data.current_index + 1
 					data.processed_count = data.processed_count + 1
 				end
@@ -685,16 +739,26 @@ Command.registerCommand(
 					
 					-- Report results
 					local duration = (s.getTimeMillisec() - data.start_time) / 1000
-					d.print(("Finished processing %d nodes in %.1fs."):format(#data.nodes_list, duration), false, 0, data.peer_id)
+					d.print(("Finished processing %d nodes in %.1fs at a search radius of %.0fm."):format(#data.nodes_list, duration, data.search_radius), false, 0, data.peer_id)
 					d.print(("Found %d dead ends."):format(#data.dead_ends), false, 0, data.peer_id)
 					
-					-- Draw markers
+					-- Remove lines if its disabled
 					if not data.draw_lines then
 						s.removeMapID(data.peer_id, data.ui_id)
 					end
+
+					-- Draw dead end markers
 					for _, node in pairs(data.dead_ends) do
 						s.addMapLabel(data.peer_id, data.ui_id, 1, "Dead End", node.x, node.z)
 						Map.addMapCircle(data.peer_id, data.ui_id, m.translation(node.x, node.y, node.z), 5, 1, 255, 0, 0, 255)
+					end
+
+					-- Draw neighbor counts if enabled
+					if data.debug_show_neighbor_count then
+						for _, node in pairs(data.nodes_list) do
+							local count = data.neighbor_counts[node] or 0
+							s.addMapLabel(data.peer_id, data.ui_id, 1, "                   " .. tostring(count), node.x, node.z)
+						end
 					end
 				elseif data.processed_count % 100 == 0 then
 					-- Progress update every 100 nodes
@@ -707,10 +771,10 @@ Command.registerCommand(
 		)
 	end,
 	"admin",
-	"Finds and marks dead end pathfinding nodes (nodes with only 1 connection). If given true as its argument, also draws the connections between close graph_nodes.",
-	"Finds dead end nodes.",
+	"Finds and marks dead end pathfinding nodes (nodes with only 1 connection). If given true as its argument, also draws the connections between close graph_nodes. The second argument specifys how far away it will search around each node. Higher values take exponentially longer but are more accurate",
+	"Finds dead end pathfinding nodes.",
 	{"true","false"},
-	"[true|false]"
+	"[true|false] [search_radius]"
 )
 
 Command.registerCommand(
@@ -728,4 +792,4 @@ Command.registerCommand(
 	"Clears dead end markers.",
 	{""}
 )
-
+--]]
